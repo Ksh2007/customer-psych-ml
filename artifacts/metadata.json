@@ -52,6 +52,12 @@
     "brier_score": 0.00622,
     "train_samples": 50273,
     "test_samples": 70259,
-    "base_repurchase_rate": 0.00626
+    "base_repurchase_rate": 0.00626,
+    "archetype_map": {
+      "3": "Installment Planner",
+      "0": "Shipping-Sensitive Shopper",
+      "2": "Late-Night Impulse Buyer",
+      "1": "Steady Expectation-Driven Buyer"
+    }
   }
 }
