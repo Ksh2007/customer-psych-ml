@@ -1,5 +1,6 @@
 import sys
 from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -8,8 +9,8 @@ ROOT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT_DIR))
 sys.path.insert(0, str(ROOT_DIR / "src"))
 
-from sentiment import extract_review_sentiment, score_portuguese_lexicon
 from features import FEATURE_COLS, build_customer_window_dataset
+from sentiment import extract_review_sentiment, score_portuguese_lexicon
 
 
 @pytest.fixture
@@ -175,6 +176,7 @@ def test_end_to_end_training_and_fastapi_serving(
 ):
     """Trains a mini model into tmp_path/artifacts and tests FastAPI endpoints."""
     import json
+
     import joblib
     import shap
     from fastapi.testclient import TestClient
@@ -183,6 +185,7 @@ def test_end_to_end_training_and_fastapi_serving(
     from sklearn.cluster import KMeans
     from sklearn.pipeline import Pipeline
     from sklearn.preprocessing import StandardScaler
+
     from features import PSYCH_CLUSTER_COLS
 
     monkeypatch.chdir(tmp_path)
