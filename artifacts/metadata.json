@@ -1,0 +1,54 @@
+{
+  "feature_cols": [
+    "recency_days",
+    "order_count",
+    "total_spend",
+    "avg_order_value",
+    "avg_freight_ratio",
+    "max_installments",
+    "voucher_usage_rate",
+    "avg_delivery_delta_days",
+    "late_delivery_rate",
+    "avg_review_score",
+    "review_length_mean",
+    "review_sentiment",
+    "late_night_order_ratio",
+    "weekend_order_ratio"
+  ],
+  "psych_cluster_cols": [
+    "avg_freight_ratio",
+    "max_installments",
+    "avg_delivery_delta_days",
+    "late_night_order_ratio",
+    "avg_review_score"
+  ],
+  "model_features": [
+    "recency_days",
+    "order_count",
+    "total_spend",
+    "avg_order_value",
+    "avg_freight_ratio",
+    "max_installments",
+    "voucher_usage_rate",
+    "avg_delivery_delta_days",
+    "late_delivery_rate",
+    "avg_review_score",
+    "review_length_mean",
+    "review_sentiment",
+    "late_night_order_ratio",
+    "weekend_order_ratio",
+    "psych_cluster"
+  ],
+  "metrics": {
+    "roc_auc": 0.5655,
+    "pr_auc": 0.0122,
+    "brier_score": 0.00621,
+    "test_positive_rate": 0.00626,
+    "archetype_map": {
+      "3": "Installment Planners",
+      "0": "Shipping-Sensitive Shoppers",
+      "2": "Late-Night Impulse Buyers",
+      "1": "Steady Expectation-Driven Buyers"
+    }
+  }
+}

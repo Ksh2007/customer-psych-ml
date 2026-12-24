@@ -1,0 +1,9 @@
+.git
+.gitignore
+__pycache__/
+*.pyc
+.venv/
+venv/
+notebooks/
+data/raw/*.csv
+data/processed/*.parquet
