@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import joblib
+import numpy as np
 import pandas as pd
 import shap
 from lightgbm import LGBMClassifier
@@ -20,48 +21,60 @@ from features import (
     load_olist_tables,
 )
 
+CLUSTER_NAMES = {
+    0: "Steady Expectation-Driven Buyer",
+    1: "Installment Planner",
+    2: "Shipping-Sensitive Shopper",
+    3: "Late-Night Impulse Buyer",
+}
 
-def assign_readable_archetypes(kmeans_pipe: Pipeline) -> dict[int, str]:
-    """Maps raw cluster IDs to human-readable behavioral personas based on centroid traits."""
-    scaler = kmeans_pipe.named_steps["scaler"]
-    km = kmeans_pipe.named_steps["kmeans"]
-    centers = pd.DataFrame(
-        scaler.inverse_transform(km.cluster_centers_),
-        columns=PSYCH_CLUSTER_COLS,
-    )
 
-    used_clusters = set()
+def assign_semantic_cluster_names(kmeans_pipe: Pipeline) -> dict[int, str]:
+    """Maps raw K-Means cluster IDs to human-readable psychological archetypes."""
+    kmeans: KMeans = kmeans_pipe.named_steps["kmeans"]
+    centers = kmeans.cluster_centers_
+    cols = PSYCH_CLUSTER_COLS
+
     mapping: dict[int, str] = {}
+    used_names: set[str] = set()
 
-    c_inst = int(centers["max_installments"].idxmax())
-    mapping[c_inst] = "Installment Planners"
-    used_clusters.add(c_inst)
+    # Identify highest installment cluster
+    inst_idx = cols.index("max_installments")
+    c_inst = int(np.argmax(centers[:, inst_idx]))
+    mapping[c_inst] = "Installment Planner"
+    used_names.add("Installment Planner")
 
-    rem = centers.drop(index=list(used_clusters))
-    c_freight = int(rem["avg_freight_ratio"].idxmax())
-    mapping[c_freight] = "Shipping-Sensitive Shoppers"
-    used_clusters.add(c_freight)
+    # Identify highest shipping friction cluster
+    freight_idx = cols.index("avg_freight_ratio")
+    remaining = [i for i in range(len(centers)) if i not in mapping]
+    c_freight = max(remaining, key=lambda i: centers[i, freight_idx])
+    mapping[c_freight] = "Shipping-Sensitive Shopper"
+    used_names.add("Shipping-Sensitive Shopper")
 
-    rem = centers.drop(index=list(used_clusters))
-    c_night = int(rem["late_night_order_ratio"].idxmax())
-    mapping[c_night] = "Late-Night Impulse Buyers"
-    used_clusters.add(c_night)
+    # Identify late-night impulse cluster
+    night_idx = cols.index("late_night_order_ratio")
+    remaining = [i for i in range(len(centers)) if i not in mapping]
+    c_night = max(remaining, key=lambda i: centers[i, night_idx])
+    mapping[c_night] = "Late-Night Impulse Buyer"
+    used_names.add("Late-Night Impulse Buyer")
 
-    for idx in centers.index:
-        if int(idx) not in mapping:
-            mapping[int(idx)] = "Steady Expectation-Driven Buyers"
+    for i in range(len(centers)):
+        if i not in mapping:
+            mapping[i] = "Steady Expectation-Driven Buyer"
 
     return mapping
 
 
-def main() -> None:
-    artifacts_dir = Path("artifacts")
-    processed_dir = Path("data/processed")
-    artifacts_dir.mkdir(parents=True, exist_ok=True)
-    processed_dir.mkdir(parents=True, exist_ok=True)
+def main(
+    raw_dir: str = "data/raw",
+    processed_dir: str = "data/processed",
+    artifacts_dir: str = "artifacts",
+) -> None:
+    Path(processed_dir).mkdir(parents=True, exist_ok=True)
+    Path(artifacts_dir).mkdir(parents=True, exist_ok=True)
 
     print("1. Loading raw Olist tables...")
-    tables = load_olist_tables("data/raw")
+    tables = load_olist_tables(raw_dir)
 
     print("2. Building time-split datasets (no temporal leakage)...")
     train_df = build_customer_window_dataset(
@@ -71,9 +84,6 @@ def main() -> None:
         tables, cutoff_date="2018-05-01", horizon_days=90
     )
 
-    train_df.to_parquet(processed_dir / "train.parquet", index=False)
-    test_df.to_parquet(processed_dir / "test.parquet", index=False)
-
     print(
         f"Train rows: {len(train_df):,} (positive rate: {train_df['will_repurchase_90d'].mean():.3%})"
     )
@@ -81,6 +91,7 @@ def main() -> None:
         f"Test rows:  {len(test_df):,} (positive rate: {test_df['will_repurchase_90d'].mean():.3%})"
     )
 
+    # 3. Unsupervised Psychological Archetypes (fit strictly on train)
     print("3. Fitting psychological archetype K-Means...")
     kmeans_pipe = Pipeline(
         [
@@ -88,16 +99,18 @@ def main() -> None:
             ("kmeans", KMeans(n_clusters=4, random_state=42, n_init=10)),
         ]
     )
-    kmeans_pipe.fit(train_df[PSYCH_CLUSTER_COLS])
-    archetype_map = assign_readable_archetypes(kmeans_pipe)
-
-    train_df["psych_cluster"] = kmeans_pipe.predict(train_df[PSYCH_CLUSTER_COLS])
+    train_df["psych_cluster"] = kmeans_pipe.fit_predict(train_df[PSYCH_CLUSTER_COLS])
     test_df["psych_cluster"] = kmeans_pipe.predict(test_df[PSYCH_CLUSTER_COLS])
+    cluster_name_map = assign_semantic_cluster_names(kmeans_pipe)
+
+    train_df.to_parquet(Path(processed_dir) / "train.parquet", index=False)
+    test_df.to_parquet(Path(processed_dir) / "test.parquet", index=False)
 
     model_features = FEATURE_COLS + ["psych_cluster"]
     X_train, y_train = train_df[model_features], train_df["will_repurchase_90d"]
     X_test, y_test = test_df[model_features], test_df["will_repurchase_90d"]
 
+    # 4. Baseline Logistic Regression
     print("4. Evaluating Logistic Regression baseline...")
     baseline = Pipeline(
         [
@@ -109,56 +122,63 @@ def main() -> None:
     baseline.fit(X_train, y_train)
     base_probs = baseline.predict_proba(X_test)[:, 1]
     print(
-        f"Baseline | ROC-AUC: {roc_auc_score(y_test, base_probs):.4f} | "
+        f"   Baseline -> ROC-AUC: {roc_auc_score(y_test, base_probs):.4f} | "
         f"PR-AUC: {average_precision_score(y_test, base_probs):.4f}"
     )
 
-    print("5. Training LightGBM decision model & SHAP explainer...")
-    lgbm_raw = LGBMClassifier(
+    # 5. Primary Model: Platt-Calibrated LightGBM (smooth probabilities for low base rates)
+    print("5. Training Sigmoid-Calibrated LightGBM...")
+    raw_lgbm = LGBMClassifier(
         n_estimators=250,
-        learning_rate=0.03,
+        learning_rate=0.04,
         num_leaves=31,
         subsample_for_bin=50000,
+        min_child_samples=40,
         colsample_bytree=0.8,
         subsample=0.8,
         random_state=42,
         verbose=-1,
     )
-    lgbm_raw.fit(X_train, y_train)
+    raw_lgbm.fit(X_train, y_train)
 
-    calibrated_model = CalibratedClassifierCV(lgbm_raw, method="isotonic", cv=3)
-    calibrated_model.fit(X_train, y_train)
-    cal_probs = calibrated_model.predict_proba(X_test)[:, 1]
+    calibrated_lgbm = CalibratedClassifierCV(
+        estimator=raw_lgbm, method="sigmoid", cv=3
+    )
+    calibrated_lgbm.fit(X_train, y_train)
 
+    lgbm_probs = calibrated_lgbm.predict_proba(X_test)[:, 1]
     metrics = {
-        "roc_auc": round(float(roc_auc_score(y_test, cal_probs)), 4),
-        "pr_auc": round(float(average_precision_score(y_test, cal_probs)), 4),
-        "brier_score": round(float(brier_score_loss(y_test, cal_probs)), 5),
-        "test_positive_rate": round(float(y_test.mean()), 5),
-        "archetype_map": {str(k): v for k, v in archetype_map.items()},
+        "roc_auc": round(float(roc_auc_score(y_test, lgbm_probs)), 4),
+        "pr_auc": round(float(average_precision_score(y_test, lgbm_probs)), 4),
+        "brier_score": round(float(brier_score_loss(y_test, lgbm_probs)), 5),
+        "train_samples": int(len(train_df)),
+        "test_samples": int(len(test_df)),
+        "base_repurchase_rate": round(float(y_test.mean()), 5),
     }
-    print(f"Calibrated LightGBM | {metrics}")
+    print(
+        f"   LightGBM -> ROC-AUC: {metrics['roc_auc']} | "
+        f"PR-AUC: {metrics['pr_auc']} | Brier: {metrics['brier_score']}"
+    )
 
-    explainer = shap.TreeExplainer(lgbm_raw)
+    # 6. SHAP TreeExplainer on underlying booster
+    print("6. Saving model, SHAP explainer, and metadata artifacts...")
+    explainer = shap.TreeExplainer(raw_lgbm)
 
-    joblib.dump(calibrated_model, artifacts_dir / "calibrated_lgbm.joblib")
-    joblib.dump(lgbm_raw, artifacts_dir / "raw_lgbm.joblib")
-    joblib.dump(kmeans_pipe, artifacts_dir / "kmeans_pipe.joblib")
-    joblib.dump(explainer, artifacts_dir / "shap_explainer.joblib")
+    joblib.dump(calibrated_lgbm, Path(artifacts_dir) / "calibrated_lgbm.joblib")
+    joblib.dump(raw_lgbm, Path(artifacts_dir) / "raw_lgbm.joblib")
+    joblib.dump(kmeans_pipe, Path(artifacts_dir) / "kmeans_pipe.joblib")
+    joblib.dump(explainer, Path(artifacts_dir) / "shap_explainer.joblib")
 
-    with open(artifacts_dir / "metadata.json", "w") as f:
-        json.dump(
-            {
-                "feature_cols": FEATURE_COLS,
-                "psych_cluster_cols": PSYCH_CLUSTER_COLS,
-                "model_features": model_features,
-                "metrics": metrics,
-            },
-            f,
-            indent=2,
-        )
+    metadata = {
+        "model_features": model_features,
+        "psych_cluster_cols": PSYCH_CLUSTER_COLS,
+        "cluster_names": {str(k): v for k, v in cluster_name_map.items()},
+        "metrics": metrics,
+    }
+    with open(Path(artifacts_dir) / "metadata.json", "w", encoding="utf-8") as f:
+        json.dump(metadata, f, indent=2)
 
-    print("Saved all model and SHAP artifacts to ./artifacts/")
+    print("Done! Artifacts exported to:", artifacts_dir)
 
 
 if __name__ == "__main__":
