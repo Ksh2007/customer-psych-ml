@@ -170,6 +170,7 @@ def main(
     joblib.dump(explainer, Path(artifacts_dir) / "shap_explainer.joblib")
 
     metadata = {
+        "feature_cols": model_features,
         "model_features": model_features,
         "psych_cluster_cols": PSYCH_CLUSTER_COLS,
         "cluster_names": {str(k): v for k, v in cluster_name_map.items()},
